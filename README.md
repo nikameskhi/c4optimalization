@@ -53,9 +53,11 @@ Possible variants include discrete rather than continuous weights, rule-based st
 - `minimax_strategy.py` – alpha-beta Minimax strategy.
 - `monte_carlo_strategy.py` – random-rollout Monte Carlo strategy.
 - `mcts_strategy.py` – UCT Monte Carlo tree search strategy.
+- `random_search_baseline.py` – random generation and evaluation of heuristic candidates.
 - `run_experiments.py` – repeated strategy evaluation, result export, and SVG chart generation.
 - `test_connect_four.py` – rule, constraint, strategy, and evaluation checks.
 - `test_experiments.py` – experiment runner and report output checks.
+- `test_random_search_baseline.py` – candidate generation and baseline checks.
 
 ## Model Implementation and Verification with a Baseline
 
@@ -67,7 +69,31 @@ Each strategy represents a complete way to choose moves throughout a game:
 - **Minimax** searches to a configurable depth with alpha-beta pruning and uses a weighted board evaluation at non-terminal leaves.
 - **Monte Carlo** evaluates possible moves with a fixed number of random complete-game rollouts.
 - **MCTS** uses UCT to allocate a fixed iteration budget across a search tree, with random rollouts to estimate outcomes.
-- The **baseline** selects uniformly at random from legal columns.
+
+The **candidate-generation baseline** in `random_search_baseline.py` samples complete heuristic strategies by independently drawing each weight uniformly from `[0, 1]`. It evaluates each candidate against the random-legal-move opponent using the same game score and both player seats, then returns the candidate with the highest score. A fixed seed makes the sampled candidates and opponent games reproducible. The weight constructor rejects out-of-range or non-finite values; the sampler creates only feasible candidates, so it does not need a penalty or repair rule. Illegal moves remain errors in the shared game model.
+
+The random-legal-move strategy is the **opponent**, not the candidate-generation baseline. It chooses one legal column uniformly at every turn. These roles are separate: random search proposes strategy candidates, while the random-legal policy provides the opponent for the current model evaluation.
+
+Run the candidate-generation baseline:
+
+```powershell
+python random_search_baseline.py --candidates 20 --games-per-side 10 --seed 0
+```
+
+The JSON output lists each generated candidate's weights, wins/draws/losses, score, and evaluation time, along with the best-scoring candidate. The baseline uses equal game counts, the same opponent-game seeds for each candidate, and games in both player seats.
+
+#### Example candidate-search result
+
+For `python random_search_baseline.py --candidates 10 --games-per-side 4 --seed 41`,
+the first sampled candidate had weights `center = 0.3810` and
+`open_windows = 0.2307`. It won 7 games, lost 1, and drew none, for a score of
+`(7 + 0.5 × 0) / 8 = 0.875`. All 10 sampled candidates received the same
+outcomes and score in this run, so the baseline returned the first candidate
+as the best by tie-breaking. This verifies candidate generation and evaluation,
+but does not show that the returned weights are better than the others. The
+small test set and weak random opponent provide little signal for distinguishing
+these candidates; stronger opponents and more games are needed for meaningful
+parameter comparisons.
 
 ### Run the model and baseline
 
@@ -93,6 +119,21 @@ python -m unittest -v
 The tests cover board rules, legal-move constraints, immediate wins and blocks,
 search budget validation, seeded reproducibility, both player positions, and
 the experiment output files.
+
+#### Model verification results
+
+Running `python -m unittest -v` passed all 17 tests. Representative checks
+confirmed that:
+
+| Example | Expected behavior | Observed |
+|---|---|---|
+| Empty board | All seven columns are legal | Columns 0–6 |
+| Player has three tokens in a row and can win | Choose the winning column | Column 3 |
+| Opponent threatens to complete three tokens in a row | Block the threat | Column 3 |
+| Attempt to play in a full column | Reject the move | `ValueError` |
+
+These examples verify legal-move generation, move validation, win detection,
+and the heuristic's immediate-win and blocking rules.
 
 ### Run repeated experiments and visualize results
 
