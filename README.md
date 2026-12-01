@@ -185,9 +185,9 @@ performance appears less reliable. The results are still preliminary: only 10
 games were played per matchup, and the seat/start split is confounded in this
 pilot.
 
-For the final evaluation, run more games per matchup so that each seat is tested
+For the final evaluation, we will run more games per matchup so that each seat is tested
 with both starting orders, repeat across more seeds, and vary the common time
-budget. Recheck whether the methods' ranking persists against stronger opponents.
+budget. We will recheck whether the methods' ranking persists against stronger opponents.
 Monte Carlo's variable result against the heuristic also motivates testing a
 rollout policy that uses tactical moves rather than uniformly random moves.
 
