@@ -4,14 +4,17 @@ from __future__ import annotations
 
 import math
 import random
+import time
 from dataclasses import dataclass
 from typing import Optional
 
 from connect_four_core import (
     COLUMNS,
     Board,
+    _SearchBudgetExpired,
     _tactical_moves,
     _validate_search_request,
+    _validate_time_budget,
     drop_token,
     legal_moves,
     winner,
@@ -37,6 +40,7 @@ class MCTSStrategy:
         iterations: int = 500,
         exploration: float = math.sqrt(2),
         seed: Optional[int] = None,
+        time_budget_seconds: Optional[float] = None,
     ) -> None:
         if type(iterations) is not int or iterations <= 0:
             raise ValueError("iterations must be a positive integer")
@@ -47,8 +51,14 @@ class MCTSStrategy:
         self.iterations = iterations
         self.exploration = float(exploration)
         self._random = random.Random(seed)
+        self.time_budget_seconds = _validate_time_budget(time_budget_seconds)
 
     def __call__(self, board: Board, player: int) -> int:
+        deadline = (
+            None
+            if self.time_budget_seconds is None
+            else time.monotonic() + self.time_budget_seconds
+        )
         moves = _validate_search_request(board, player)
         tactical_moves = _tactical_moves(board, player, moves)
         if len(tactical_moves) != len(moves) or len(moves) == 1:
@@ -64,6 +74,8 @@ class MCTSStrategy:
         )
 
         for _ in range(self.iterations):
+            if deadline is not None and time.monotonic() >= deadline:
+                break
             node = root
             # Descend by UCT until reaching a node with unexplored moves.
             while not node.untried_moves and node.children:
@@ -94,7 +106,12 @@ class MCTSStrategy:
                 )
                 node.parent.children.append(node)
 
-            reward = _random_rollout(node.board, node.player_to_move, player, self._random)
+            try:
+                reward = _random_rollout(
+                    node.board, node.player_to_move, player, self._random, deadline
+                )
+            except _SearchBudgetExpired:
+                break
             # Store rewards from the root player's perspective throughout the path.
             while node is not None:
                 node.visits += 1
@@ -111,7 +128,13 @@ class MCTSStrategy:
                 -child.move,
             )
 
-        best_child = max(root.children, key=root_child_score)
+        visited_children = [child for child in root.children if child.visits > 0]
+        if not visited_children:
+            return min(
+                tactical_moves,
+                key=lambda column: (abs(column - COLUMNS // 2), column),
+            )
+        best_child = max(visited_children, key=root_child_score)
         if best_child.move is None:
             raise RuntimeError("MCTS selected a root child without a move")
         return best_child.move

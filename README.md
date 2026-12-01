@@ -50,147 +50,155 @@ Possible variants include discrete rather than continuous weights, rule-based st
 - `connect_four.py` – command-line runner and match evaluation.
 - `connect_four_core.py` – board rules, legal moves, random baseline, and game loop.
 - `heuristic_strategy.py` – weighted heuristic strategy.
-- `minimax_strategy.py` – alpha-beta Minimax strategy.
-- `monte_carlo_strategy.py` – random-rollout Monte Carlo strategy.
-- `mcts_strategy.py` – UCT Monte Carlo tree search strategy.
 - `random_search_baseline.py` – random generation and evaluation of heuristic candidates.
-- `run_experiments.py` – repeated strategy evaluation, result export, and SVG chart generation.
 - `test_connect_four.py` – rule, constraint, strategy, and evaluation checks.
-- `test_experiments.py` – experiment runner and report output checks.
 - `test_random_search_baseline.py` – candidate generation and baseline checks.
+- `part_2/` – self-contained Week 9 model, baseline, comparison runner, and instructions.
 
 ## Model Implementation and Verification with a Baseline
 
-The model uses a 6×7 board with `0` for an empty cell and `1` or `2` for a player's token. The shared game code validates boards and moves, lists non-full columns, drops tokens to the lowest empty cell, detects wins in all four directions, and ends games on a win or a full-board draw. Invalid moves raise an error instead of being accepted.
+### Problem model
 
-Each strategy represents a complete way to choose moves throughout a game:
+The implemented representation is a complete **parameterized heuristic strategy**. A candidate is
+`x = (center, open_windows)`, where both weights belong to `[0,1]`. The strategy takes a legal
+move by choosing an immediate win first, an immediate block second, and otherwise maximizing
+the weighted sum of center control and open four-cell windows. The 6-by-7 board uses `0` for an
+empty cell and `1` or `2` for a player's token.
 
-- The **heuristic** takes an immediate win, blocks one immediate opponent win if possible, then ranks moves by weighted center control and open four-cell lines. Its `center` and `open_windows` weights are bounded from 0 to 1.
-- **Minimax** searches to a configurable depth with alpha-beta pruning and uses a weighted board evaluation at non-terminal leaves.
-- **Monte Carlo** evaluates possible moves with a fixed number of random complete-game rollouts.
-- **MCTS** uses UCT to allocate a fixed iteration budget across a search tree, with random rollouts to estimate outcomes.
+For candidate `x`, evaluation plays a fixed number of games against `RandomLegalStrategy`:
 
-The **candidate-generation baseline** in `random_search_baseline.py` samples complete heuristic strategies by independently drawing each weight uniformly from `[0, 1]`. It evaluates each candidate against the random-legal-move opponent using the same game score and both player seats, then returns the candidate with the highest score. A fixed seed makes the sampled candidates and opponent games reproducible. The weight constructor rejects out-of-range or non-finite values; the sampler creates only feasible candidates, so it does not need a penalty or repair rule. Illegal moves remain errors in the shared game model.
+$$
+F(x)=\frac{W+0.5D}{W+D+L}
+$$
 
-The random-legal-move strategy is the **opponent**, not the candidate-generation baseline. It chooses one legal column uniformly at every turn. These roles are separate: random search proposes strategy candidates, while the random-legal policy provides the opponent for the current model evaluation.
+where `W`, `D`, and `L` are wins, draws, and losses. Each candidate is tested in both board seats
+and with alternating starting players. Thus the score is win = 1, draw = 0.5, and loss = 0.
+Every move is legal by construction, while weight bounds are enforced by
+`HeuristicWeights.__post_init__`. Illegal moves raise `ValueError` in the shared game model.
 
-Run the candidate-generation baseline:
+### Baseline and method choice
 
-```powershell
-python random_search_baseline.py --candidates 20 --games-per-side 10 --seed 0
-```
+The Week 9 baseline is **uniform random search** implemented in `random_search_baseline.py`.
+It generates complete candidates by sampling both weights independently and uniformly from
+`[0,1]`, evaluates a fixed set of candidates under the same seed and game conditions, and selects
+the highest-scoring candidate. Sampling inside the feasible domain avoids repairs and constraint
+penalties. The random-legal opponent is used for evaluation, not as the candidate generator.
 
-The JSON output lists each generated candidate's weights, wins/draws/losses, score, and evaluation time, along with the best-scoring candidate. The baseline uses equal game counts, the same opponent-game seeds for each candidate, and games in both player seats.
+Uniform random search is a suitable first comparison method because it directly exercises the
+candidate representation and evaluation procedure while requiring no problem-specific search
+assumptions. It also provides a low-complexity reference for later optimization methods.
 
-#### Example candidate-search result
+### Concrete verification and comparison
 
-For `python random_search_baseline.py --candidates 10 --games-per-side 4 --seed 41`,
-the first sampled candidate had weights `center = 0.3810` and
-`open_windows = 0.2307`. It won 7 games, lost 1, and drew none, for a score of
-`(7 + 0.5 × 0) / 8 = 0.875`. All 10 sampled candidates received the same
-outcomes and score in this run, so the baseline returned the first candidate
-as the best by tie-breaking. This verifies candidate generation and evaluation,
-but does not show that the returned weights are better than the others. The
-small test set and weak random opponent provide little signal for distinguishing
-these candidates; stronger opponents and more games are needed for meaningful
-parameter comparisons.
-
-### Run the model and baseline
-
-The project uses only the Python standard library. Run one strategy against the random baseline with:
+The baseline runner in `part_2/run_part2.py` performs the model check and a concrete comparison:
 
 ```powershell
-python connect_four.py --strategy heuristic --games-per-side 10 --seed 0
-python connect_four.py --strategy minimax --depth 4 --games-per-side 10 --seed 0
-python connect_four.py --strategy monte-carlo --simulations 100 --games-per-side 10 --seed 0
-python connect_four.py --strategy mcts --iterations 500 --games-per-side 10 --seed 0
-```
-
-The evaluator tests each strategy in both board seats and alternates the
-starting player. It reports wins, draws, losses, games, and mean score, where
-win = 1, draw = 0.5, and loss = 0.
-
-Run the verification tests with:
-
-```powershell
+cd part_2
+python run_part2.py --candidates 20 --games-per-side 10 --seed 41
 python -m unittest -v
 ```
 
-The tests cover board rules, legal-move constraints, immediate wins and blocks,
-search budget validation, seeded reproducibility, both player positions, and
-the experiment output files.
+The runner evaluates both the random-search winner and a default heuristic candidate
+`(center = 0.5, open_windows = 0.5)` under identical seeds, opponent, game counts, and board seats.
+It writes the candidate scores, wins/draws/losses, evaluation times, and comparison summary to
+`part_2/results/part2_comparison.json`.
 
-#### Model verification results
+Representative model tests verify that all seven columns are legal on an empty board, winning and
+blocking moves are chosen correctly, full columns are rejected, and candidate weights outside
+`[0,1]` are rejected. For a small run with 10 candidates and 4 games per side, seed 41, the first
+sampled candidate had weights `(0.3810, 0.2307)` and won 7 of 8 games against the random opponent,
+for a score of 0.875. In the same run, the random-search winner and the default `(0.5, 0.5)`
+candidate both scored 0.875 (7 wins, 1 loss). Thus random search tied the default candidate
+in this small smoke test. This run verifies that candidate evaluation
+follows the specified objective and provides a comparison under equal game conditions, but its
+small size and weak opponent mean it is not evidence of generally better or worse weights.
 
-Running `python -m unittest -v` passed all 17 tests. Representative checks
-confirmed that:
+### Further methods proposed for later milestones
 
-| Example | Expected behavior | Observed |
-|---|---|---|
-| Empty board | All seven columns are legal | Columns 0–6 |
-| Player has three tokens in a row and can win | Choose the winning column | Column 3 |
-| Opponent threatens to complete three tokens in a row | Block the threat | Column 3 |
-| Attempt to play in a full column | Reject the move | `ValueError` |
+1. **Minimax with alpha-beta pruning.** Search a fixed number of future moves, handle immediate
+   wins and blocks, and evaluate leaf states with a weighted heuristic. It is suitable because
+   Connect Four is a deterministic perfect-information game. Adaptations include a configurable
+   depth, terminal-state scoring, and equal opponent and seed settings for fair comparison.
 
-These examples verify legal-move generation, move validation, win detection,
-and the heuristic's immediate-win and blocking rules.
+2. **Monte Carlo.** Estimate each legal move from a fixed number of randomly completed games.
+   It is suitable for evaluating uncertain future outcomes without traversing the whole game
+   tree. The adaptation will use a fixed simulation budget, seeded random rollouts, and immediate
+   tactical handling.
 
-### Run repeated experiments and visualize results
+3. **Monte Carlo Tree Search (MCTS).** Build a search tree using UCT selection and random
+   rollouts. It is suitable because it allocates simulations selectively to promising positions
+   while retaining exploration. The adaptation will use a fixed iteration budget, a configurable
+   exploration constant, and seeded rollouts for reproducibility.
 
-Run the four strategies for multiple independent seeds against the random baseline:
+All three search methods are implemented in `minimax_strategy.py`,
+`monte_carlo_strategy.py`, and `mcts_strategy.py`.
+
+## First Results with the Proposed Methods
+
+For this milestone, Minimax with alpha-beta pruning, Monte Carlo rollouts, and MCTS
+were implemented and compared with the heuristic and random-legal strategies. The
+benchmark runs each method against the random-legal baseline, the fixed heuristic,
+and the other selected methods in a round robin. Each match evaluates both board
+seats and alternates the starting player. Stochastic methods use different seeds
+across repeated runs.
+
+### Experimental setup
+
+The saved pilot uses five runs, one game per board seat per matchup in each run
+(10 games per matchup total), and a 100 ms per-move time budget for the search
+methods. Minimax iteratively deepens up to 42 plies; Monte Carlo and MCTS use their
+configured rollout/iteration limits but stop when the shared time budget expires.
+Decision time and any time-budget overruns are recorded. Results are saved as
+CSV, JSON, and SVG files in
+[`results/round_robin_100ms_pilot/`](./results/round_robin_100ms_pilot/).
+
+The detailed CSV records wins, draws, and losses by board seat and by starting
+order. In this small pilot, each strategy played once from each seat per run, so
+seat and starting order are paired; the pilot is not enough to isolate their
+individual effects.
+
+### First results
+
+Mean score is calculated as win = 1, draw = 0.5, loss = 0. The table gives mean
+score and population standard deviation across the five pilot runs:
+
+| Matchup (score from the first strategy's perspective) | Mean score |
+| --- | ---: |
+| Heuristic vs random-legal | 1.00 +/- 0.00 |
+| Minimax vs random-legal | 1.00 +/- 0.00 |
+| Monte Carlo vs random-legal | 1.00 +/- 0.00 |
+| MCTS vs random-legal | 1.00 +/- 0.00 |
+| Minimax vs heuristic | 1.00 +/- 0.00 |
+| Monte Carlo vs heuristic | 0.50 +/- 0.32 |
+| MCTS vs heuristic | 1.00 +/- 0.00 |
+| Minimax vs Monte Carlo | 0.90 +/- 0.20 |
+| Minimax vs MCTS | 1.00 +/- 0.00 |
+| MCTS vs Monte Carlo | 0.80 +/- 0.24 |
+
+Against the fixed heuristic, mean decision times were 88.3 ms for Minimax,
+87.4 ms for Monte Carlo, and 81.4 ms for MCTS. The common budget makes their
+computational allowances comparable, while the measured times show how much of
+that allowance each method used. Some decisions slightly exceeded 100 ms because
+the search stops at internal node or rollout boundaries; the largest recorded
+decision in the pilot was about 101.2 ms.
+
+### Assessment and next steps
+
+All three search methods beat the random-legal baseline in this pilot, but that
+opponent is too weak to distinguish their quality. The stronger comparisons are
+more informative: Minimax and MCTS each scored 1.00 against the fixed heuristic,
+while Monte Carlo scored 0.50 and had the greatest run-to-run variation in that
+matchup. In direct comparisons, Minimax scored 0.90 against Monte Carlo and 1.00
+against MCTS; MCTS scored 0.80 against Monte Carlo. This is preliminary evidence
+that Minimax and MCTS are promising under the tested budget, while Monte Carlo's
+performance appears less reliable.
+
+Run the larger experiment from the project root:
 
 ```powershell
-python run_experiments.py --runs 5 --games-per-side 10 --seed 0 --output-dir results
+python run_experiments.py --runs 5 --games-per-side 10 --time-budget-ms 100 --output-dir results\week11_full
 ```
 
-Select one or more strategies and adjust their budgets as needed:
-
-```powershell
-python run_experiments.py --strategies heuristic minimax --runs 5 --games-per-side 10 --depth 4
-python run_experiments.py --strategies mcts --runs 5 --games-per-side 10 --iterations 500
-```
-
-Each run evaluates the candidate in both board seats and both starting orders.
-The output directory contains:
-
-- `strategy_results.csv` – per-run outcomes, seeds, parameters, and elapsed time.
-- `strategy_summary.csv` – average scores, variability, outcomes, and runtime.
-- `strategy_results.json` – full run data and experiment settings.
-- `strategy_scores.svg` – mean score with one-standard-deviation error bars.
-- `strategy_runtime.svg` – mean evaluation time with one-standard-deviation error bars.
-- `strategy_outcomes.svg` – mean wins, draws, and losses per run (stacked bars).
-
-### Initial results
-
-The current sample used 3 runs per strategy, 4 games per board seat per run
-(8 games per run), seed `41`, Minimax depth `3`, 10 Monte Carlo simulations per
-move, and 25 MCTS iterations per move. Both heuristic weights were `0.5`.
-
-| Strategy | Mean score | Score standard deviation | Mean wins / draws / losses per 8-game run | Mean run time |
-|---|---:|---:|---:|---:|
-| Heuristic | 0.958 | 0.059 | 7.67 / 0 / 0.33 | 0.067 s |
-| Minimax | 0.958 | 0.059 | 7.67 / 0 / 0.33 | 0.357 s |
-| Monte Carlo | 0.958 | 0.059 | 7.67 / 0 / 0.33 | 2.656 s |
-| MCTS | 1.000 | 0.000 | 8 / 0 / 0 | 0.935 s |
-
-These are preliminary smoke-test results, not enough to conclude that one
-strategy is best. There are only three runs, the random baseline is weak, and
-the methods' configured search budgets are not directly comparable. The charts
-and raw results are saved in the `results` folder.
-
-#### Mean score
-
-![Strategy mean score with standard deviation](./results/strategy_scores.svg)
-
-#### Evaluation runtime
-
-![Mean evaluation runtime with standard deviation](./results/strategy_runtime.svg)
-
-### Next goals
-
-The next step is to build on this model for the first-results milestone:
-
-1. Run more games and independent seeds for more stable comparisons.
-2. Add stronger opponents, such as a tactical win/block baseline, because random play is easy to beat.
-3. Use a justified common computational budget or time limit and compare both score and runtime.
-4. Analyze results by player seat and starting order, and decide whether to tune budgets or improve a method.
+Use `--strategies` to select the methods included in the round robin. The output
+directory contains per-run and summary CSV/JSON data plus score, runtime, and
+outcome charts.

@@ -13,8 +13,8 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Callable, Optional, Sequence
 
-from connect_four import EvaluationResult, evaluate_strategy
-from connect_four_core import Strategy
+from connect_four import evaluate_match
+from connect_four_core import RandomLegalStrategy, Strategy
 from heuristic_strategy import HeuristicWeights, choose_move
 from mcts_strategy import MCTSStrategy
 from minimax_strategy import MinimaxStrategy
@@ -26,6 +26,7 @@ STRATEGIES = ("heuristic", "minimax", "monte-carlo", "mcts")
 @dataclass(frozen=True)
 class ExperimentRun:
     strategy: str
+    opponent: str
     run: int
     seed: int
     parameters: str
@@ -38,7 +39,22 @@ class ExperimentRun:
     second_player_games: int
     started_first_games: int
     started_second_games: int
-    elapsed_seconds: float
+    seat_1_wins: int
+    seat_1_draws: int
+    seat_1_losses: int
+    seat_2_wins: int
+    seat_2_draws: int
+    seat_2_losses: int
+    started_first_wins: int
+    started_first_draws: int
+    started_first_losses: int
+    started_second_wins: int
+    started_second_draws: int
+    started_second_losses: int
+    decision_seconds: float
+    decisions: int
+    max_decision_seconds: float
+    over_budget_decisions: int
 
 
 def _strategy_factory(
@@ -48,6 +64,7 @@ def _strategy_factory(
     simulations: int,
     iterations: int,
     exploration: float,
+    time_budget_seconds: float,
 ) -> tuple[Callable[[int], Strategy], dict[str, object]]:
     if name == "heuristic":
         return (
@@ -56,20 +73,47 @@ def _strategy_factory(
         )
     if name == "minimax":
         return (
-            lambda _seed: MinimaxStrategy(depth=depth, weights=weights),
-            {"depth": depth, "weights": asdict(weights)},
+            lambda _seed: MinimaxStrategy(
+                depth=depth,
+                weights=weights,
+                time_budget_seconds=time_budget_seconds,
+            ),
+            {
+                "depth_limit": depth,
+                "time_budget_ms": time_budget_seconds * 1000,
+                "weights": asdict(weights),
+            },
         )
     if name == "monte-carlo":
         return (
-            lambda seed: MonteCarloStrategy(simulations=simulations, seed=seed),
-            {"simulations_per_move": simulations},
+            lambda seed: MonteCarloStrategy(
+                simulations=simulations,
+                seed=seed,
+                time_budget_seconds=time_budget_seconds,
+            ),
+            {
+                "simulation_limit_per_move": simulations,
+                "time_budget_ms": time_budget_seconds * 1000,
+            },
         )
     if name == "mcts":
         return (
             lambda seed: MCTSStrategy(
-                iterations=iterations, exploration=exploration, seed=seed
+                iterations=iterations,
+                exploration=exploration,
+                seed=seed,
+                time_budget_seconds=time_budget_seconds,
             ),
-            {"iterations_per_move": iterations, "exploration": exploration},
+            {
+                "iteration_limit_per_move": iterations,
+                "exploration": exploration,
+                "time_budget_ms": time_budget_seconds * 1000,
+            },
+        )
+    if name == "random-legal":
+        return (
+            lambda seed: RandomLegalStrategy(seed),
+            {"strategy": "uniform random legal move"},
         )
     raise ValueError(f"unknown strategy: {name}")
 
@@ -80,10 +124,11 @@ def run_experiments(
     games_per_side: int,
     seed: int,
     output_dir: Path,
-    depth: int = 4,
+    depth: int = 42,
     simulations: int = 100,
     iterations: int = 500,
     exploration: float = math.sqrt(2),
+    time_budget_ms: float = 100.0,
     center_weight: float = 0.5,
     open_windows_weight: float = 0.5,
 ) -> tuple[list[ExperimentRun], dict[str, dict[str, float]]]:
@@ -97,70 +142,161 @@ def run_experiments(
         raise ValueError("games_per_side must be a positive integer")
     if type(seed) is not int:
         raise ValueError("seed must be an integer")
+    if (
+        isinstance(time_budget_ms, bool)
+        or not isinstance(time_budget_ms, (int, float))
+        or not math.isfinite(time_budget_ms)
+        or time_budget_ms <= 0
+    ):
+        raise ValueError("time_budget_ms must be a finite positive number")
 
     weights = HeuristicWeights(center_weight, open_windows_weight)
     rows = []
-    for strategy_name in strategies:
-        factory, parameters = _strategy_factory(
-            strategy_name, weights, depth, simulations, iterations, exploration
+    time_budget_seconds = time_budget_ms / 1000
+    participants = list(dict.fromkeys([*strategies, "heuristic", "random-legal"]))
+    matchups = [
+        (left, right)
+        for index, left in enumerate(participants)
+        for right in participants[index + 1 :]
+        if left in strategies or right in strategies
+    ]
+
+    def create_factory(name: str) -> tuple[Callable[[int], Strategy], dict[str, object]]:
+        return _strategy_factory(
+            name,
+            weights,
+            depth,
+            simulations,
+            iterations,
+            exploration,
+            time_budget_seconds,
         )
+
+    for left_name, right_name in matchups:
+        left_factory, left_parameters = create_factory(left_name)
+        right_factory, right_parameters = create_factory(right_name)
         for run_number in range(runs):
             run_seed = seed + run_number * 10_000
             start = time.perf_counter()
-            # Reuse each run's seed range across strategies for paired comparisons.
-            result: EvaluationResult = evaluate_strategy(
-                factory, games_per_side=games_per_side, seed=run_seed
+            left_result, right_result = evaluate_match(
+                left_factory,
+                right_factory,
+                games_per_side=games_per_side,
+                seed=run_seed,
+                time_budget_seconds=time_budget_seconds,
             )
-            elapsed = time.perf_counter() - start
+            match_elapsed = time.perf_counter() - start
             print(
-                            f"{strategy_name} run {run_number + 1}/{runs} done in {elapsed:.1f}s",
-                            flush=True,
-                        )
-            rows.append(
-                ExperimentRun(
-                    strategy=strategy_name,
-                    run=run_number + 1,
-                    seed=run_seed,
-                    parameters=json.dumps(parameters, sort_keys=True),
-                    wins=result.wins,
-                    draws=result.draws,
-                    losses=result.losses,
-                    games=result.games,
-                    score=result.score,
-                    first_player_games=result.first_player_games,
-                    second_player_games=result.second_player_games,
-                    started_first_games=result.started_first_games,
-                    started_second_games=result.started_second_games,
-                    elapsed_seconds=elapsed,
-                )
+                f"{left_name} vs {right_name} run {run_number + 1}/{runs} "
+                f"done in {match_elapsed:.1f}s",
+                flush=True,
             )
+            for strategy_name, opponent_name, parameters, result in (
+                (left_name, right_name, left_parameters, left_result),
+                (right_name, left_name, right_parameters, right_result),
+            ):
+                rows.append(
+                    ExperimentRun(
+                        strategy=strategy_name,
+                        opponent=opponent_name,
+                        run=run_number + 1,
+                        seed=run_seed,
+                        parameters=json.dumps(parameters, sort_keys=True),
+                        wins=result.wins,
+                        draws=result.draws,
+                        losses=result.losses,
+                        games=result.games,
+                        score=result.score,
+                        first_player_games=result.first_player_games,
+                        second_player_games=result.second_player_games,
+                        started_first_games=result.started_first_games,
+                        started_second_games=result.started_second_games,
+                        seat_1_wins=result.seat_1_wins,
+                        seat_1_draws=result.seat_1_draws,
+                        seat_1_losses=result.seat_1_losses,
+                        seat_2_wins=result.seat_2_wins,
+                        seat_2_draws=result.seat_2_draws,
+                        seat_2_losses=result.seat_2_losses,
+                        started_first_wins=result.started_first_wins,
+                        started_first_draws=result.started_first_draws,
+                        started_first_losses=result.started_first_losses,
+                        started_second_wins=result.started_second_wins,
+                        started_second_draws=result.started_second_draws,
+                        started_second_losses=result.started_second_losses,
+                        decision_seconds=result.decision_seconds,
+                        decisions=result.decisions,
+                        max_decision_seconds=result.max_decision_seconds,
+                        over_budget_decisions=result.over_budget_decisions,
+                    )
+                )
 
     summaries = summarize_runs(rows)
-    save_results(rows, summaries, output_dir, runs, games_per_side, seed)
+    save_results(
+        rows,
+        summaries,
+        output_dir,
+        runs,
+        games_per_side,
+        seed,
+        time_budget_ms,
+    )
     return rows, summaries
 
 
 def summarize_runs(rows: Sequence[ExperimentRun]) -> dict[str, dict[str, float]]:
-    grouped: dict[str, list[ExperimentRun]] = {}
+    grouped: dict[tuple[str, str], list[ExperimentRun]] = {}
     for row in rows:
-        grouped.setdefault(row.strategy, []).append(row)
+        grouped.setdefault((row.strategy, row.opponent), []).append(row)
 
     summaries = {}
-    for strategy, strategy_runs in grouped.items():
-        scores = [row.score for row in strategy_runs]
+    for (strategy, opponent), matchup_runs in grouped.items():
+        scores = [row.score for row in matchup_runs]
+        matchup = f"{strategy} vs {opponent}"
         # Population deviation describes the observed set of independent runs.
-        summaries[strategy] = {
-            "runs": float(len(strategy_runs)),
+        summaries[matchup] = {
+            "runs": float(len(matchup_runs)),
             "mean_score": statistics.mean(scores),
             "score_standard_deviation": statistics.pstdev(scores),
-            "mean_wins": statistics.mean(row.wins for row in strategy_runs),
-            "mean_draws": statistics.mean(row.draws for row in strategy_runs),
-            "mean_losses": statistics.mean(row.losses for row in strategy_runs),
-            "mean_elapsed_seconds": statistics.mean(
-                row.elapsed_seconds for row in strategy_runs
+            "mean_wins": statistics.mean(row.wins for row in matchup_runs),
+            "mean_draws": statistics.mean(row.draws for row in matchup_runs),
+            "mean_losses": statistics.mean(row.losses for row in matchup_runs),
+            "mean_decision_seconds": statistics.mean(
+                row.decision_seconds for row in matchup_runs
             ),
-            "elapsed_standard_deviation": statistics.pstdev(
-                row.elapsed_seconds for row in strategy_runs
+            "decision_seconds_standard_deviation": statistics.pstdev(
+                row.decision_seconds for row in matchup_runs
+            ),
+            "mean_seconds_per_decision": statistics.mean(
+                row.decision_seconds / row.decisions for row in matchup_runs
+            ),
+            "seconds_per_decision_standard_deviation": statistics.pstdev(
+                row.decision_seconds / row.decisions for row in matchup_runs
+            ),
+            "max_observed_decision_seconds": max(
+                row.max_decision_seconds for row in matchup_runs
+            ),
+            "mean_over_budget_decisions": statistics.mean(
+                row.over_budget_decisions for row in matchup_runs
+            ),
+            "mean_seat_1_score": statistics.mean(
+                (row.seat_1_wins + 0.5 * row.seat_1_draws)
+                / row.first_player_games
+                for row in matchup_runs
+            ),
+            "mean_seat_2_score": statistics.mean(
+                (row.seat_2_wins + 0.5 * row.seat_2_draws)
+                / row.second_player_games
+                for row in matchup_runs
+            ),
+            "mean_started_first_score": statistics.mean(
+                (row.started_first_wins + 0.5 * row.started_first_draws)
+                / row.started_first_games
+                for row in matchup_runs
+            ),
+            "mean_started_second_score": statistics.mean(
+                (row.started_second_wins + 0.5 * row.started_second_draws)
+                / row.started_second_games
+                for row in matchup_runs
             ),
         }
     return summaries
@@ -170,7 +306,8 @@ def _write_outcomes_svg(
     path: Path,
     title: str = "Connect Four game outcomes",
 ) -> None:
-    width, height = 900, 520
+    items = list(summaries.items())
+    width, height = max(900, 200 * len(items) + 125), 520
     left, right, top, bottom = 90, 35, 75, 110
     plot_width = width - left - right
     plot_height = height - top - bottom
@@ -179,7 +316,6 @@ def _write_outcomes_svg(
         ("mean_draws", "Draws", "#A5A5A5"),
         ("mean_losses", "Losses", "#C0504D"),
     )
-    items = list(summaries.items())
     band_width = plot_width / max(len(items), 1)
     bar_width = min(90, band_width * 0.55)
     maximum = max(
@@ -268,12 +404,12 @@ def _write_svg(
     axis_label: str = "Mean score (win=1, draw=0.5, loss=0)",
 ) -> None:
     # Keep chart output dependency-free so reports work in a standard Python install.
-    width, height = 900, 520
+    items = list(summaries.items())
+    width, height = max(900, 200 * len(items) + 125), 520
     left, right, top, bottom = 90, 35, 75, 110
     plot_width = width - left - right
     plot_height = height - top - bottom
     colors = ("#4472C4", "#70AD47", "#ED7D31", "#8064A2")
-    items = list(summaries.items())
     band_width = plot_width / max(len(items), 1)
     bar_width = min(90, band_width * 0.55)
     maximum = 1.0 if metric == "mean_score" else max(
@@ -368,6 +504,7 @@ def save_results(
     runs: int,
     games_per_side: int,
     seed: int,
+    time_budget_ms: float,
 ) -> None:
     output_dir.mkdir(parents=True, exist_ok=True)
     # Save detail, aggregate tables, and charts so results are easy to inspect.
@@ -379,16 +516,19 @@ def save_results(
 
     summary_csv_path = output_dir / "strategy_summary.csv"
     with summary_csv_path.open("w", newline="", encoding="utf-8") as file:
-        fieldnames = ["strategy", *next(iter(summaries.values())).keys()]
+        fieldnames = ["strategy", "opponent", *next(iter(summaries.values())).keys()]
         writer = csv.DictWriter(file, fieldnames=fieldnames)
         writer.writeheader()
-        for strategy, summary in summaries.items():
-            writer.writerow({"strategy": strategy, **summary})
+        for matchup, summary in summaries.items():
+            strategy, opponent = matchup.split(" vs ", 1)
+            writer.writerow({"strategy": strategy, "opponent": opponent, **summary})
 
     report = {
         "baseline": "random_legal",
+        "opponents": sorted({row.opponent for row in rows}),
         "runs_per_strategy": runs,
         "games_per_side_per_run": games_per_side,
+        "per_decision_time_budget_ms": time_budget_ms,
         "seed": seed,
         "score_definition": "win=1, draw=0.5, loss=0",
         "runs": [asdict(row) for row in rows],
@@ -401,10 +541,10 @@ def save_results(
     _write_svg(
         summaries,
         output_dir / "strategy_runtime.svg",
-        metric="mean_elapsed_seconds",
-        deviation_metric="elapsed_standard_deviation",
-        title="Connect Four evaluation time",
-        axis_label="Mean elapsed time per run (seconds)",
+        metric="mean_seconds_per_decision",
+        deviation_metric="seconds_per_decision_standard_deviation",
+        title="Connect Four mean decision time",
+        axis_label="Mean decision time (seconds)",
     )
     _write_outcomes_svg(summaries, output_dir / "strategy_outcomes.svg")
 
@@ -420,10 +560,11 @@ def main() -> None:
     parser.add_argument("--runs", type=int, default=5)
     parser.add_argument("--games-per-side", type=int, default=10)
     parser.add_argument("--seed", type=int, default=0)
-    parser.add_argument("--depth", type=int, default=4)
+    parser.add_argument("--depth", type=int, default=42)
     parser.add_argument("--simulations", type=int, default=100)
     parser.add_argument("--iterations", type=int, default=500)
     parser.add_argument("--exploration", type=float, default=math.sqrt(2))
+    parser.add_argument("--time-budget-ms", type=float, default=100.0)
     parser.add_argument("--center-weight", type=float, default=0.5)
     parser.add_argument("--open-windows-weight", type=float, default=0.5)
     parser.add_argument("--output-dir", type=Path, default=Path("results"))
@@ -439,6 +580,7 @@ def main() -> None:
         simulations=args.simulations,
         iterations=args.iterations,
         exploration=args.exploration,
+        time_budget_ms=args.time_budget_ms,
         center_weight=args.center_weight,
         open_windows_weight=args.open_windows_weight,
     )

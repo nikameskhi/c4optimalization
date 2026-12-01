@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import time
 from dataclasses import asdict, dataclass
 from typing import Callable
 
@@ -38,6 +39,166 @@ class EvaluationResult:
     second_player_games: int
     started_first_games: int
     started_second_games: int
+    seat_1_wins: int
+    seat_1_draws: int
+    seat_1_losses: int
+    seat_2_wins: int
+    seat_2_draws: int
+    seat_2_losses: int
+    started_first_wins: int
+    started_first_draws: int
+    started_first_losses: int
+    started_second_wins: int
+    started_second_draws: int
+    started_second_losses: int
+    decision_seconds: float
+    decisions: int
+    max_decision_seconds: float
+    over_budget_decisions: int
+
+
+@dataclass
+class _StrategyTiming:
+    decision_seconds: float = 0.0
+    decisions: int = 0
+    max_decision_seconds: float = 0.0
+    over_budget_decisions: int = 0
+
+
+def _timed_strategy(
+    strategy: Strategy,
+    timing: _StrategyTiming,
+    time_budget_seconds: float,
+) -> Strategy:
+    def choose_move(board: Board, player: int) -> int:
+        started = time.perf_counter()
+        try:
+            return strategy(board, player)
+        finally:
+            elapsed = time.perf_counter() - started
+            timing.decision_seconds += elapsed
+            timing.decisions += 1
+            timing.max_decision_seconds = max(timing.max_decision_seconds, elapsed)
+            if elapsed > time_budget_seconds:
+                timing.over_budget_decisions += 1
+
+    return choose_move
+
+
+def _make_evaluation_result(
+    counts: dict[str, int],
+    timing: _StrategyTiming,
+    games_per_side: int,
+) -> EvaluationResult:
+    games = counts["wins"] + counts["draws"] + counts["losses"]
+    score = (counts["wins"] + 0.5 * counts["draws"]) / games
+    return EvaluationResult(
+        wins=counts["wins"],
+        draws=counts["draws"],
+        losses=counts["losses"],
+        games=games,
+        score=score,
+        first_player_games=games_per_side,
+        second_player_games=games_per_side,
+        started_first_games=counts["started_first_wins"]
+        + counts["started_first_draws"]
+        + counts["started_first_losses"],
+        started_second_games=counts["started_second_wins"]
+        + counts["started_second_draws"]
+        + counts["started_second_losses"],
+        seat_1_wins=counts["seat_1_wins"],
+        seat_1_draws=counts["seat_1_draws"],
+        seat_1_losses=counts["seat_1_losses"],
+        seat_2_wins=counts["seat_2_wins"],
+        seat_2_draws=counts["seat_2_draws"],
+        seat_2_losses=counts["seat_2_losses"],
+        started_first_wins=counts["started_first_wins"],
+        started_first_draws=counts["started_first_draws"],
+        started_first_losses=counts["started_first_losses"],
+        started_second_wins=counts["started_second_wins"],
+        started_second_draws=counts["started_second_draws"],
+        started_second_losses=counts["started_second_losses"],
+        decision_seconds=timing.decision_seconds,
+        decisions=timing.decisions,
+        max_decision_seconds=timing.max_decision_seconds,
+        over_budget_decisions=timing.over_budget_decisions,
+    )
+
+
+def evaluate_match(
+    left_factory: Callable[[int], Strategy],
+    right_factory: Callable[[int], Strategy],
+    games_per_side: int = 10,
+    seed: int = 0,
+    time_budget_seconds: float = 0.1,
+) -> tuple[EvaluationResult, EvaluationResult]:
+    if type(games_per_side) is not int or games_per_side <= 0:
+        raise ValueError("games_per_side must be a positive integer")
+    if type(seed) is not int:
+        raise ValueError("seed must be an integer")
+
+    if (
+        isinstance(time_budget_seconds, bool)
+        or not isinstance(time_budget_seconds, (int, float))
+        or not math.isfinite(time_budget_seconds)
+        or time_budget_seconds <= 0
+    ):
+        raise ValueError("time_budget_seconds must be a finite positive number")
+
+    counts = [
+        {
+            key: 0
+            for key in (
+                "wins", "draws", "losses",
+                "seat_1_wins", "seat_1_draws", "seat_1_losses",
+                "seat_2_wins", "seat_2_draws", "seat_2_losses",
+                "started_first_wins", "started_first_draws", "started_first_losses",
+                "started_second_wins", "started_second_draws", "started_second_losses",
+            )
+        }
+        for _ in range(2)
+    ]
+    timings = [_StrategyTiming(), _StrategyTiming()]
+    for left_seat in (1, 2):
+        for game_number in range(games_per_side):
+            game_seed = seed + game_number
+            # Alternate turn order while testing the candidate in both board seats.
+            starting_player = 1 if game_number % 2 == 0 else 2
+            left_strategy = _timed_strategy(
+                left_factory(game_seed + 1_000_003),
+                timings[0],
+                time_budget_seconds,
+            )
+            right_strategy = _timed_strategy(
+                right_factory(game_seed + 2_000_003),
+                timings[1],
+                time_budget_seconds,
+            )
+            strategies = (
+                (left_strategy, right_strategy)
+                if left_seat == 1
+                else (right_strategy, left_strategy)
+            )
+            result = play_game(*strategies, starting_player=starting_player)
+            for side_index, seat in enumerate((left_seat, 3 - left_seat)):
+                outcome = (
+                    "draws"
+                    if result.winner is None
+                    else "wins"
+                    if result.winner == seat
+                    else "losses"
+                )
+                counts[side_index][outcome] += 1
+                counts[side_index][f"seat_{seat}_{outcome}"] += 1
+                start_group = (
+                    "started_first" if starting_player == seat else "started_second"
+                )
+                counts[side_index][f"{start_group}_{outcome}"] += 1
+
+    return (
+        _make_evaluation_result(counts[0], timings[0], games_per_side),
+        _make_evaluation_result(counts[1], timings[1], games_per_side),
+    )
 
 
 def evaluate_strategy(
@@ -45,47 +206,13 @@ def evaluate_strategy(
     games_per_side: int = 10,
     seed: int = 0,
 ) -> EvaluationResult:
-    if type(games_per_side) is not int or games_per_side <= 0:
-        raise ValueError("games_per_side must be a positive integer")
-    if type(seed) is not int:
-        raise ValueError("seed must be an integer")
-
-    wins = draws = losses = 0
-    started_first_games = started_second_games = 0
-    for candidate_seat in (1, 2):
-        for game_number in range(games_per_side):
-            game_seed = seed + game_number
-            # Alternate turn order while testing the candidate in both board seats.
-            starting_player = 1 if game_number % 2 == 0 else 2
-            baseline = RandomLegalStrategy(game_seed)
-            candidate = strategy_factory(game_seed + 1_000_003)
-            strategies = (candidate, baseline) if candidate_seat == 1 else (baseline, candidate)
-            result = play_game(*strategies, starting_player=starting_player)
-            if candidate_seat == starting_player:
-                started_first_games += 1
-            else:
-                started_second_games += 1
-            if result.winner is None:
-                draws += 1
-            elif result.winner == candidate_seat:
-                wins += 1
-            else:
-                losses += 1
-
-    games = 2 * games_per_side
-    # Standard match score: win = 1, draw = 0.5, loss = 0.
-    score = (wins + 0.5 * draws) / games
-    return EvaluationResult(
-        wins=wins,
-        draws=draws,
-        losses=losses,
-        games=games,
-        score=score,
-        first_player_games=games_per_side,
-        second_player_games=games_per_side,
-        started_first_games=started_first_games,
-        started_second_games=started_second_games,
+    result, _ = evaluate_match(
+        strategy_factory,
+        lambda game_seed: RandomLegalStrategy(game_seed),
+        games_per_side=games_per_side,
+        seed=seed,
     )
+    return result
 
 
 def evaluate_candidate(

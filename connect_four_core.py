@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import random
+import math
 from dataclasses import dataclass
 from typing import Callable, Optional, Sequence
 
@@ -10,6 +11,23 @@ ROWS = 6
 COLUMNS = 7
 Board = Sequence[Sequence[int]]
 Strategy = Callable[[Board, int], int]
+
+
+class _SearchBudgetExpired(Exception):
+    pass
+
+
+def _validate_time_budget(time_budget_seconds: Optional[float]) -> Optional[float]:
+    if time_budget_seconds is None:
+        return None
+    if (
+        isinstance(time_budget_seconds, bool)
+        or not isinstance(time_budget_seconds, (int, float))
+        or not math.isfinite(time_budget_seconds)
+        or time_budget_seconds <= 0
+    ):
+        raise ValueError("time_budget_seconds must be a finite positive number")
+    return float(time_budget_seconds)
 
 
 def _four_windows() -> tuple[tuple[tuple[int, int], ...], ...]:

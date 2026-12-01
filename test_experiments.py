@@ -25,28 +25,68 @@ class ExperimentRunnerTests(unittest.TestCase):
                 depth=1,
                 simulations=1,
                 iterations=2,
+                time_budget_ms=1,
             )
 
-            self.assertEqual(len(rows), len(STRATEGIES))
-            self.assertEqual(set(summaries), set(STRATEGIES))
+            self.assertEqual(len(rows), 20)
+            self.assertIn("minimax vs random-legal", summaries)
+            self.assertIn("minimax vs heuristic", summaries)
+            self.assertIn("minimax vs mcts", summaries)
+            self.assertTrue(all(row.games == 2 for row in rows))
+            by_matchup = {
+                (row.strategy, row.opponent): row
+                for row in rows
+            }
+            for row in rows:
+                reverse = by_matchup[(row.opponent, row.strategy)]
+                self.assertEqual(row.wins, reverse.losses)
+                self.assertEqual(row.losses, reverse.wins)
+                self.assertEqual(row.draws, reverse.draws)
+                self.assertEqual(row.score + reverse.score, 1.0)
+                self.assertEqual(row.seat_1_wins, reverse.seat_2_losses)
+                self.assertEqual(row.started_first_wins, reverse.started_second_losses)
+                self.assertEqual(
+                    row.seat_1_wins + row.seat_1_draws + row.seat_1_losses,
+                    row.first_player_games,
+                )
+                self.assertEqual(
+                    row.seat_2_wins + row.seat_2_draws + row.seat_2_losses,
+                    row.second_player_games,
+                )
+                self.assertEqual(
+                    row.started_first_wins
+                    + row.started_first_draws
+                    + row.started_first_losses,
+                    row.started_first_games,
+                )
+                self.assertEqual(
+                    row.started_second_wins
+                    + row.started_second_draws
+                    + row.started_second_losses,
+                    row.started_second_games,
+                )
 
             with (output_dir / "strategy_results.csv").open(
                 newline="", encoding="utf-8"
             ) as file:
                 csv_rows = list(csv.DictReader(file))
-            self.assertEqual(len(csv_rows), len(STRATEGIES))
+            self.assertEqual(len(csv_rows), 20)
+            self.assertIn("seat_1_wins", csv_rows[0])
+            self.assertIn("started_first_losses", csv_rows[0])
 
             report = json.loads(
                 (output_dir / "strategy_results.json").read_text(encoding="utf-8")
             )
             self.assertEqual(report["runs_per_strategy"], 1)
-            self.assertEqual(len(report["runs"]), len(STRATEGIES))
+            self.assertEqual(report["per_decision_time_budget_ms"], 1)
+            self.assertEqual(len(report["runs"]), 20)
 
             with (output_dir / "strategy_summary.csv").open(
                 newline="", encoding="utf-8"
             ) as file:
                 summary_rows = list(csv.DictReader(file))
-            self.assertEqual(len(summary_rows), len(STRATEGIES))
+            self.assertEqual(len(summary_rows), 20)
+            self.assertIn("opponent", summary_rows[0])
 
             chart = ET.parse(output_dir / "strategy_scores.svg").getroot()
             self.assertEqual(chart.tag, "{http://www.w3.org/2000/svg}svg")

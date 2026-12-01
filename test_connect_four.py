@@ -101,8 +101,11 @@ class ConnectFourTests(unittest.TestCase):
     def test_search_budgets_are_validated(self):
         for create_strategy in (
             lambda: MinimaxStrategy(depth=0),
+            lambda: MinimaxStrategy(time_budget_seconds=0),
             lambda: MonteCarloStrategy(simulations=0),
+            lambda: MonteCarloStrategy(time_budget_seconds=float("nan")),
             lambda: MCTSStrategy(iterations=0),
+            lambda: MCTSStrategy(time_budget_seconds=-1),
             lambda: MCTSStrategy(iterations=1, exploration=float("nan")),
         ):
             with self.subTest(create_strategy=create_strategy), self.assertRaises(ValueError):
@@ -121,6 +124,26 @@ class ConnectFourTests(unittest.TestCase):
         self.assertEqual(results.started_first_games, 1)
         self.assertEqual(results.started_second_games, 1)
         self.assertEqual(results.wins + results.draws + results.losses, results.games)
+        self.assertEqual(
+            results.seat_1_wins + results.seat_1_draws + results.seat_1_losses,
+            results.first_player_games,
+        )
+        self.assertEqual(
+            results.seat_2_wins + results.seat_2_draws + results.seat_2_losses,
+            results.second_player_games,
+        )
+        self.assertEqual(
+            results.started_first_wins
+            + results.started_first_draws
+            + results.started_first_losses,
+            results.started_first_games,
+        )
+        self.assertEqual(
+            results.started_second_wins
+            + results.started_second_draws
+            + results.started_second_losses,
+            results.started_second_games,
+        )
         self.assertGreaterEqual(results.score, 0)
         self.assertLessEqual(results.score, 1)
 
@@ -135,6 +158,17 @@ class ConnectFourTests(unittest.TestCase):
         self.assertEqual(results.second_player_games, 1)
         self.assertEqual(results.started_first_games, 1)
         self.assertEqual(results.started_second_games, 1)
+
+    def test_search_methods_return_legal_moves_with_short_time_budgets(self):
+        board = new_board()
+        strategies = (
+            MinimaxStrategy(depth=42, time_budget_seconds=0.001),
+            MonteCarloStrategy(simulations=1000, seed=3, time_budget_seconds=0.001),
+            MCTSStrategy(iterations=1000, seed=3, time_budget_seconds=0.001),
+        )
+        for strategy in strategies:
+            with self.subTest(strategy=type(strategy).__name__):
+                self.assertIn(strategy(board, 1), legal_moves(board))
 
 
 if __name__ == "__main__":
