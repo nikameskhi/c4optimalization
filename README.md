@@ -153,6 +153,7 @@ preference.
 | [`monte_carlo_strategy.py`](./monte_carlo_strategy.py) | Random-rollout Monte Carlo strategy |
 | [`mcts_strategy.py`](./mcts_strategy.py) | UCT Monte Carlo Tree Search strategy |
 | [`connect_four.py`](./connect_four.py) | Match evaluation, replay generation, and command-line interface |
+| [`web_play.py`](./web_play.py) | Local browser-based game server using only the Python standard library |
 | [`run_experiments.py`](./run_experiments.py) | Repeated round-robin experiments and chart/CSV/JSON output |
 | [`test_connect_four.py`](./test_connect_four.py) | Board, move, strategy, replay, and evaluation tests |
 | [`test_random_search_baseline.py`](./test_random_search_baseline.py) | Random-search baseline tests |
@@ -234,6 +235,23 @@ human's seat with `--human-player 1` or `--human-player 2`, select another
 strategy with `--strategy heuristic|minimax|monte-carlo|mcts`, or provide a
 different replay path with `--html-replay PATH`. Enter a column number from 1
 to 7 when prompted; full columns are rejected and prompt again.
+
+### Play in a browser
+
+Start a local browser game against the selected strategy:
+
+```powershell
+python connect_four.py --web --strategy mcts
+```
+
+The command starts a server at `http://127.0.0.1:8765/` and opens it in the
+default browser. The browser interface supports selecting a column, starting a
+new game, and choosing whether the human plays first or second. Use
+`--human-player 1` or `--human-player 2` to choose the initial seat and
+`--port PORT` to use a different local port.
+
+The browser server uses only Python's standard library and does not require any
+additional packages. Stop it with `Ctrl+C`.
 
 ## Running experiments
 
