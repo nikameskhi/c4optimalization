@@ -226,7 +226,10 @@ Start an interactive game against any implemented strategy. The human is Player
 python connect_four.py --human --strategy mcts
 ```
 
-The default replay path is `results\human_vs_mcts_replay.html`. Choose the
+The default replay path is
+`results\mcts\human_vs_mcts_replay_1.html`; the number increments to avoid
+overwriting earlier games. Human-game replays are stored in the selected
+strategy's folder. Choose the
 human's seat with `--human-player 1` or `--human-player 2`, select another
 strategy with `--strategy heuristic|minimax|monte-carlo|mcts`, or provide a
 different replay path with `--html-replay PATH`. Enter a column number from 1
@@ -258,6 +261,12 @@ The output directory contains:
 - `strategy_scores.svg`: mean score and population standard deviation.
 - `strategy_runtime.svg`: mean decision time.
 - `strategy_outcomes.svg`: wins, draws, and losses.
+- `game_processes\<strategy>\`: an HTML replay of every game, organized by
+  participating strategy. Each game is saved in both players' folders, with
+  filenames identifying the opponent, run, board seat, and game number.
+
+Each saved game replay is self-contained and can be opened directly in a
+browser.
 
 In the saved pilot, `strategy_results.json` reports 5 runs and 1 game per board
 seat per run, for 2 games per matchup per run.

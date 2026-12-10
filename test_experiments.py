@@ -93,6 +93,21 @@ class ExperimentRunnerTests(unittest.TestCase):
             runtime_chart = ET.parse(output_dir / "strategy_runtime.svg").getroot()
             self.assertEqual(runtime_chart.tag, "{http://www.w3.org/2000/svg}svg")
 
+            process_root = output_dir / "game_processes"
+            process_files = list(process_root.rglob("*.html"))
+            self.assertEqual(len(process_files), 40)
+            for strategy in (*STRATEGIES, "random-legal"):
+                self.assertTrue((process_root / strategy).is_dir())
+                self.assertTrue(list((process_root / strategy).glob("*.html")))
+
+            replay_html = process_files[0].read_text(encoding="utf-8")
+            replay_json = replay_html.split("const replay = ", 1)[1].split(
+                ";\ndocument", 1
+            )[0]
+            replay = json.loads(replay_json)
+            self.assertEqual(len(replay["frames"]), len(replay["moves"]) + 1)
+            self.assertEqual(set(replay["players"]), {"1", "2"})
+
 
 if __name__ == "__main__":
     unittest.main()

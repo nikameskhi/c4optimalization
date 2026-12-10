@@ -144,6 +144,10 @@ def evaluate_match(
     games_per_side: int = 10,
     seed: int = 0,
     time_budget_seconds: float = 0.1,
+    game_observer: Callable[
+        [int, int, int, GameResult, tuple[ReplayMove, ...], tuple[str, str]], None
+    ] | None = None,
+    strategy_labels: tuple[str, str] = ("left", "right"),
 ) -> tuple[EvaluationResult, EvaluationResult]:
     if type(games_per_side) is not int or games_per_side <= 0:
         raise ValueError("games_per_side must be a positive integer")
@@ -192,7 +196,27 @@ def evaluate_match(
                 if left_seat == 1
                 else (right_strategy, left_strategy)
             )
-            result = play_game(*strategies, starting_player=starting_player)
+            player_labels = (
+                strategy_labels
+                if left_seat == 1
+                else (strategy_labels[1], strategy_labels[0])
+            )
+            if game_observer is None:
+                result = play_game(*strategies, starting_player=starting_player)
+            else:
+                result, moves = _record_game(
+                    *strategies,
+                    player_labels,
+                    starting_player=starting_player,
+                )
+                game_observer(
+                    left_seat,
+                    game_number + 1,
+                    starting_player,
+                    result,
+                    moves,
+                    player_labels,
+                )
             for side_index, seat in enumerate((left_seat, 3 - left_seat)):
                 outcome = (
                     "draws"
@@ -267,6 +291,7 @@ def _record_game(
     player_one: Strategy,
     player_two: Strategy,
     player_labels: tuple[str, str],
+    starting_player: int = 1,
 ) -> tuple[GameResult, tuple[ReplayMove, ...]]:
     moves: list[ReplayMove] = []
 
@@ -295,6 +320,7 @@ def _record_game(
     result = play_game(
         show_moves(player_one, player_labels[0]),
         show_moves(player_two, player_labels[1]),
+        starting_player=starting_player,
     )
     return result, tuple(moves)
 
@@ -366,6 +392,30 @@ def write_html_replay(
     return result
 
 
+def write_recorded_html_replay(
+    result: GameResult,
+    moves: tuple[ReplayMove, ...],
+    output_path: Path,
+    player_labels: tuple[str, str],
+) -> None:
+    """Write an HTML replay from a previously recorded game."""
+    _write_html_replay(result, moves, output_path, player_labels)
+
+
+def _next_human_replay_path(
+    strategy: str, results_dir: Path = Path("results")
+) -> Path:
+    strategy_dir = results_dir / strategy
+    replay_number = 1
+    while True:
+        output_path = strategy_dir / (
+            f"human_vs_{strategy}_replay_{replay_number}.html"
+        )
+        if not output_path.exists():
+            return output_path
+        replay_number += 1
+
+
 def play_human_game(
     strategy_factory: Callable[[int], Strategy],
     output_path: Path,
@@ -395,14 +445,33 @@ def play_human_game(
             if column not in legal_moves(board):
                 print("That column is full or outside the board. Choose another.")
                 continue
+            _clear_terminal()
             return column
 
     opponent = strategy_factory(seed)
+
+    def strategy_with_pause(board: Board, player: int) -> int:
+        column = opponent(board, player)
+        updated_board = drop_token(board, column, player)
+        print(f"Player {player} ({strategy_label}) chooses column {column + 1}")
+        print(render_board(updated_board), flush=True)
+        if sys.stdout.isatty():
+            time.sleep(1.5)
+            _clear_terminal()
+        return column
+
     human = human_strategy
     labels = ("human", strategy_label) if human_player == 1 else (strategy_label, "human")
-    player_one, player_two = (human, opponent) if human_player == 1 else (opponent, human)
+    player_one, player_two = (
+        (human, strategy_with_pause)
+        if human_player == 1
+        else (strategy_with_pause, human)
+    )
     result, moves = _record_game(player_one, player_two, labels)
-    _write_html_replay(result, moves, output_path, labels)
+    write_recorded_html_replay(result, moves, output_path, labels)
+    final_board = moves[-1].board if moves else new_board()
+    print("Final board:")
+    print(render_board(final_board))
     print(f"Final result: {_result_description(result, labels)}")
     print(f"HTML replay written to {output_path.resolve()}")
     return result
@@ -773,9 +842,7 @@ def main() -> None:
             "monte-carlo": "monte-carlo",
             "mcts": "mcts",
         }
-        output_path = args.html_replay or Path("results") / (
-            f"human_vs_{args.strategy}_replay.html"
-        )
+        output_path = args.html_replay or _next_human_replay_path(args.strategy)
         play_human_game(
             strategy_factory,
             output_path,

@@ -9,6 +9,7 @@ from unittest.mock import patch
 
 from connect_four import (
     _clear_terminal,
+    _next_human_replay_path,
     evaluate_candidate,
     evaluate_strategy,
     play_human_game,
@@ -202,9 +203,38 @@ class ConnectFourTests(unittest.TestCase):
         self.assertEqual(result.moves, 7)
         self.assertIn("whole number from 1 to 7", output.getvalue())
         self.assertIn("outside the board", output.getvalue())
+        self.assertIn(
+            "Player 2 (test-strategy) chooses column 7",
+            output.getvalue(),
+        )
+        board_after_strategy_move = drop_token(
+            drop_token(new_board(), 0, 1), 6, 2
+        )
+        self.assertIn(render_board(board_after_strategy_move), output.getvalue())
         self.assertIn('"players": {"1": "human", "2": "test-strategy"}', html)
         self.assertIn("Player 1 (human) wins after 7 moves.", html)
         self.assertIn("const replay = ", html)
+        expected_final_board = new_board()
+        for player, column in (
+            (1, 0), (2, 6), (1, 1), (2, 6), (1, 2), (2, 6), (1, 3)
+        ):
+            expected_final_board = drop_token(expected_final_board, column, player)
+        self.assertIn(
+            f"Final board:\n{render_board(expected_final_board)}",
+            output.getvalue(),
+        )
+
+    def test_next_human_replay_path_uses_next_unused_number(self):
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            results_dir = Path(temporary_directory) / "results"
+            strategy_dir = results_dir / "heuristic"
+            strategy_dir.mkdir(parents=True)
+            (strategy_dir / "human_vs_heuristic_replay_1.html").touch()
+            (strategy_dir / "human_vs_heuristic_replay_3.html").touch()
+
+            output_path = _next_human_replay_path("heuristic", results_dir)
+
+        self.assertEqual(output_path.name, "human_vs_heuristic_replay_2.html")
 
     def test_human_can_play_as_player_two(self):
         choices = iter(("1", "1", "1"))

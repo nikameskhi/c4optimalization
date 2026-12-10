@@ -13,8 +13,8 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Callable, Optional, Sequence
 
-from connect_four import evaluate_match
-from connect_four_core import RandomLegalStrategy, Strategy
+from connect_four import ReplayMove, evaluate_match, write_recorded_html_replay
+from connect_four_core import GameResult, RandomLegalStrategy, Strategy
 from heuristic_strategy import HeuristicWeights, choose_move
 from mcts_strategy import MCTSStrategy
 from minimax_strategy import MinimaxStrategy
@@ -178,12 +178,41 @@ def run_experiments(
         for run_number in range(runs):
             run_seed = seed + run_number * 10_000
             start = time.perf_counter()
+
+            def save_game_process(
+                left_seat: int,
+                game_number: int,
+                _starting_player: int,
+                result: GameResult,
+                moves: tuple[ReplayMove, ...],
+                player_labels: tuple[str, str],
+            ) -> None:
+                for strategy_name, opponent_name, seat in (
+                    (left_name, right_name, left_seat),
+                    (right_name, left_name, 3 - left_seat),
+                ):
+                    replay_path = (
+                        output_dir
+                        / "game_processes"
+                        / strategy_name
+                        / f"run-{run_number + 1:03d}_vs-{opponent_name}"
+                        f"_seat-{seat}_game-{game_number:03d}.html"
+                    )
+                    write_recorded_html_replay(
+                        result,
+                        moves,
+                        replay_path,
+                        player_labels,
+                    )
+
             left_result, right_result = evaluate_match(
                 left_factory,
                 right_factory,
                 games_per_side=games_per_side,
                 seed=run_seed,
                 time_budget_seconds=time_budget_seconds,
+                game_observer=save_game_process,
+                strategy_labels=(left_name, right_name),
             )
             match_elapsed = time.perf_counter() - start
             print(
