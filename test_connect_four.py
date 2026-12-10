@@ -1,8 +1,21 @@
 """Tests for board rules, strategy behavior, and match evaluation."""
 
+import io
+import tempfile
 import unittest
+from contextlib import redirect_stdout
+from pathlib import Path
+from unittest.mock import patch
 
-from connect_four import evaluate_candidate, evaluate_strategy
+from connect_four import (
+    _clear_terminal,
+    evaluate_candidate,
+    evaluate_strategy,
+    play_human_game,
+    play_replay,
+    render_board,
+    write_html_replay,
+)
 from connect_four_core import (
     RandomLegalStrategy,
     drop_token,
@@ -115,6 +128,101 @@ class ConnectFourTests(unittest.TestCase):
         board = new_board()
         move = RandomLegalStrategy(seed=7)(board, 1)
         self.assertIn(move, legal_moves(board))
+
+    def test_render_board_shows_column_numbers_and_tokens(self):
+        board = drop_token(new_board(), 3, 1)
+        board = drop_token(board, 0, 2)
+
+        rendered = render_board(board)
+
+        self.assertIn("1 2 3 4 5 6 7", rendered)
+        self.assertIn("| O . . X . . . |", rendered)
+
+    def test_clear_terminal_clears_and_repositions_cursor(self):
+        with patch("connect_four.sys.stdout") as terminal:
+            terminal.isatty.return_value = True
+
+            _clear_terminal()
+
+        terminal.write.assert_called_once_with("\x1b[2J\x1b[H")
+        terminal.flush.assert_called_once_with()
+        redirected_output = io.StringIO()
+        with redirect_stdout(redirected_output):
+            _clear_terminal()
+        self.assertEqual(redirected_output.getvalue(), "")
+
+    def test_replay_displays_each_move_and_final_result(self):
+        output = io.StringIO()
+        with redirect_stdout(output):
+            result = play_replay(
+                lambda seed: RandomLegalStrategy(seed),
+                seed=23,
+            )
+
+        replay = output.getvalue()
+        self.assertEqual(replay.count(" chooses column "), result.moves)
+        self.assertIn("Initial board", replay)
+        self.assertIn("Final result:", replay)
+
+    def test_html_replay_writes_self_contained_page(self):
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            output_path = Path(temporary_directory) / "nested" / "replay.html"
+            result = write_html_replay(
+                lambda seed: RandomLegalStrategy(seed),
+                output_path,
+                seed=23,
+            )
+
+            html = output_path.read_text(encoding="utf-8")
+
+        self.assertIn("<!doctype html>", html)
+        self.assertIn("const replay = ", html)
+        self.assertIn("Move history", html)
+        self.assertIn("Previous move", html)
+        self.assertIn("replay.moves.forEach", html)
+        self.assertIn('"frames":', html)
+        self.assertIn('"moves": [', html)
+        self.assertIn(f"after {result.moves} moves.", html)
+
+    def test_human_game_retries_invalid_moves_and_saves_labeled_html_replay(self):
+        choices = iter(("not a number", "8", "1", "2", "3", "4"))
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            output_path = Path(temporary_directory) / "human_match.html"
+            output = io.StringIO()
+            with redirect_stdout(output):
+                result = play_human_game(
+                    lambda _seed: lambda _board, _player: 6,
+                    output_path,
+                    "test-strategy",
+                    input_fn=lambda _prompt: next(choices),
+                )
+            html = output_path.read_text(encoding="utf-8")
+
+        self.assertEqual(result.winner, 1)
+        self.assertEqual(result.moves, 7)
+        self.assertIn("whole number from 1 to 7", output.getvalue())
+        self.assertIn("outside the board", output.getvalue())
+        self.assertIn('"players": {"1": "human", "2": "test-strategy"}', html)
+        self.assertIn("Player 1 (human) wins after 7 moves.", html)
+        self.assertIn("const replay = ", html)
+
+    def test_human_can_play_as_player_two(self):
+        choices = iter(("1", "1", "1"))
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            output_path = Path(temporary_directory) / "human_player_two.html"
+            with redirect_stdout(io.StringIO()):
+                result = play_human_game(
+                    lambda _seed: lambda _board, _player: 6,
+                    output_path,
+                    "test-strategy",
+                    human_player=2,
+                    input_fn=lambda _prompt: next(choices),
+                )
+            html = output_path.read_text(encoding="utf-8")
+
+        self.assertEqual(result.winner, 1)
+        self.assertIn('"players": {"1": "test-strategy", "2": "human"}', html)
+        self.assertIn("Player 1 (test-strategy) wins", html)
 
     def test_evaluation_uses_both_player_positions(self):
         results = evaluate_candidate(HeuristicWeights(0.5, 0.5), games_per_side=1, seed=11)
